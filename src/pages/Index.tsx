@@ -1,7 +1,6 @@
-import { useState, useMemo } from 'react';
-import { useAuth } from '@/hooks/useAuth';
-import { useTransactions } from '@/hooks/useTransactions';
-import DashboardHeader from '@/components/DashboardHeader';
+import { useMemo, useState } from 'react';
+import { parseISO } from 'date-fns';
+import AppShell from '@/components/AppShell';
 import StatsCards from '@/components/StatsCards';
 import AddTransaction from '@/components/AddTransaction';
 import ExpenseCharts from '@/components/ExpenseCharts';
@@ -11,20 +10,21 @@ import ReportDownload from '@/components/ReportDownload';
 import RecurringTransactions from '@/components/RecurringTransactions';
 import DateRangeFilter from '@/components/DateRangeFilter';
 import BudgetManager from '@/components/BudgetManager';
-import { Navigate } from 'react-router-dom';
+import { useTransactions } from '@/hooks/useTransactions';
+import { useBudgets } from '@/hooks/useBudgets';
 import { Skeleton } from '@/components/ui/skeleton';
-import { parseISO } from 'date-fns';
 
 const Index = () => {
-  const { user, loading: authLoading } = useAuth();
+  const now = new Date();
   const { data: transactions = [], isLoading } = useTransactions();
+  const { data: budgets = [] } = useBudgets(now.getMonth() + 1, now.getFullYear());
 
   const [startDate, setStartDate] = useState<Date | undefined>();
   const [endDate, setEndDate] = useState<Date | undefined>();
 
   const filtered = useMemo(() => {
     if (!startDate && !endDate) return transactions;
-    return transactions.filter(t => {
+    return transactions.filter((t) => {
       const d = parseISO(t.date);
       if (startDate && d < startDate) return false;
       if (endDate) {
@@ -36,62 +36,53 @@ const Index = () => {
     });
   }, [transactions, startDate, endDate]);
 
-  if (authLoading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="w-8 h-8 rounded-lg gradient-gold animate-pulse-gold" />
-      </div>
-    );
-  }
-
-  if (!user) return <Navigate to="/auth" replace />;
-
   return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader />
-      <main className="container mx-auto px-4 py-6 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold font-heading text-foreground">Dashboard</h1>
-            <p className="text-sm text-muted-foreground">Track your finances</p>
+    <AppShell
+      title="Dashboard"
+      subtitle="Track your finances"
+      actions={
+        <>
+          <DateRangeFilter
+            startDate={startDate}
+            endDate={endDate}
+            onStartChange={setStartDate}
+            onEndChange={setEndDate}
+          />
+          <ReportDownload transactions={filtered} />
+        </>
+      }
+    >
+      {isLoading ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[1, 2, 3, 4].map((i) => (
+              <Skeleton key={i} className="h-24 bg-secondary/30" />
+            ))}
           </div>
-          <div className="flex items-center gap-3 flex-wrap">
-            <DateRangeFilter
-              startDate={startDate}
-              endDate={endDate}
-              onStartChange={setStartDate}
-              onEndChange={setEndDate}
-            />
-            <ReportDownload transactions={filtered} />
-          </div>
+          <Skeleton className="h-80 bg-secondary/30" />
         </div>
-
-        {isLoading ? (
-          <div className="space-y-4">
-            <div className="grid grid-cols-3 gap-4">
-              {[1, 2, 3].map((i) => <Skeleton key={i} className="h-24 bg-secondary/30" />)}
+      ) : (
+        <>
+          <StatsCards
+            transactions={filtered}
+            allTransactions={transactions}
+            budgets={budgets}
+          />
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+            <div className="lg:col-span-2 space-y-6">
+              <ExpenseCharts transactions={filtered} />
+              <TransactionList transactions={filtered} compact />
             </div>
-            <Skeleton className="h-80 bg-secondary/30" />
+            <div className="space-y-6">
+              <AddTransaction />
+              <RecurringTransactions compact />
+              <BudgetManager transactions={transactions} compact />
+              <CategoryAnalysis transactions={filtered} />
+            </div>
           </div>
-        ) : (
-          <>
-            <StatsCards transactions={filtered} />
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className="lg:col-span-2 space-y-6">
-                <ExpenseCharts transactions={filtered} />
-                <TransactionList transactions={filtered} />
-              </div>
-              <div className="space-y-6">
-                <AddTransaction />
-                <RecurringTransactions />
-                <BudgetManager transactions={transactions} />
-                <CategoryAnalysis transactions={filtered} />
-              </div>
-            </div>
-          </>
-        )}
-      </main>
-    </div>
+        </>
+      )}
+    </AppShell>
   );
 };
 

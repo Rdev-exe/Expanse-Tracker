@@ -1,170 +1,327 @@
-import { useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { parseISO } from 'date-fns';
+import { toast } from 'sonner';
+import { AlertTriangle, Pencil, Plus, Target, Trash2 } from 'lucide-react';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
-import { useBudgets, useSetBudget, useDeleteBudget } from '@/hooks/useBudgets';
-import { useCategories, Transaction } from '@/hooks/useTransactions';
-import { toast } from 'sonner';
-import { Target, Trash2, Plus, AlertTriangle } from 'lucide-react';
-import { parseISO } from 'date-fns';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Budget, useBudgets, useDeleteBudget, useSetBudget } from '@/hooks/useBudgets';
+import { Transaction, useCategories } from '@/hooks/useTransactions';
+import { filterCategoriesByType, formatINR } from '@/lib/format';
+import ConfirmDialog from '@/components/ConfirmDialog';
 
 interface BudgetManagerProps {
   transactions: Transaction[];
+  compact?: boolean;
+  month?: number;
+  year?: number;
 }
 
-const BudgetManager = ({ transactions }: BudgetManagerProps) => {
+const BudgetManager = ({
+  transactions,
+  compact = false,
+  month: propMonth,
+  year: propYear,
+}: BudgetManagerProps) => {
   const now = new Date();
-  const month = now.getMonth() + 1;
-  const year = now.getFullYear();
+  const month = propMonth ?? now.getMonth() + 1;
+  const year = propYear ?? now.getFullYear();
 
   const { data: budgets = [] } = useBudgets(month, year);
   const { data: categories = [] } = useCategories();
   const setBudget = useSetBudget();
   const deleteBudget = useDeleteBudget();
 
-  const [showForm, setShowForm] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingBudget, setEditingBudget] = useState<Budget | null>(null);
   const [selectedCategory, setSelectedCategory] = useState('');
   const [budgetAmount, setBudgetAmount] = useState('');
+  const [deletingBudget, setDeletingBudget] = useState<Budget | null>(null);
 
-  const expenseCategories = categories.filter(c => !['Salary', 'Freelance', 'Investment'].includes(c.name));
+  const expenseCategories = useMemo(
+    () => filterCategoriesByType(categories, 'expense'),
+    [categories]
+  );
 
-  // Current month expenses by category
-  const monthExpenses = transactions
-    .filter(t => {
-      if (t.type !== 'expense') return false;
+  const spentByCategory = useMemo(() => {
+    const map = new Map<string, number>();
+    transactions.forEach((t) => {
+      if (t.type !== 'expense' || !t.category_id) return;
       const d = parseISO(t.date);
-      return d.getMonth() + 1 === month && d.getFullYear() === year;
+      if (d.getMonth() + 1 === month && d.getFullYear() === year) {
+        map.set(t.category_id, (map.get(t.category_id) ?? 0) + Number(t.amount));
+      }
     });
+    return map;
+  }, [transactions, month, year]);
 
-  const spentByCategory = new Map<string, number>();
-  monthExpenses.forEach(t => {
-    const catId = t.category_id ?? '';
-    spentByCategory.set(catId, (spentByCategory.get(catId) ?? 0) + Number(t.amount));
-  });
+  const availableCategories = useMemo(() => {
+    if (editingBudget) return expenseCategories;
+    return expenseCategories.filter((c) => !budgets.some((b) => b.category_id === c.id));
+  }, [expenseCategories, budgets, editingBudget]);
 
-  const handleSubmit = () => {
-    if (!selectedCategory || !budgetAmount) {
-      toast.error('Select a category and enter amount');
+  const openAddDialog = () => {
+    setEditingBudget(null);
+    setSelectedCategory('');
+    setBudgetAmount('');
+    setDialogOpen(true);
+  };
+
+  const openEditDialog = (budget: Budget) => {
+    setEditingBudget(budget);
+    setSelectedCategory(budget.category_id);
+    setBudgetAmount(String(budget.amount));
+    setDialogOpen(true);
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = Number(budgetAmount);
+    if (!selectedCategory || !Number.isFinite(parsed) || parsed <= 0) {
+      toast.error('Select a category and enter a valid budget amount');
       return;
     }
+
     setBudget.mutate(
-      { category_id: selectedCategory, amount: parseFloat(budgetAmount), month, year },
+      { category_id: selectedCategory, amount: parsed, month, year },
       {
         onSuccess: () => {
-          toast.success('Budget limit set!');
-          setSelectedCategory('');
-          setBudgetAmount('');
-          setShowForm(false);
+          toast.success(editingBudget ? 'Budget updated' : 'Budget limit set');
+          setDialogOpen(false);
         },
         onError: (err) => toast.error(err.message),
       }
     );
   };
 
-  const categoriesWithBudgets = expenseCategories.filter(c => !budgets.find(b => b.category_id === c.id));
+  const handleConfirmDelete = () => {
+    if (!deletingBudget) return;
+    deleteBudget.mutate(deletingBudget.id, {
+      onSuccess: () => {
+        toast.success('Budget removed');
+        setDeletingBudget(null);
+      },
+      onError: (err) => toast.error(err.message),
+    });
+  };
+
+  const monthLabel = new Date(year, month - 1).toLocaleString('en-IN', {
+    month: 'long',
+    year: 'numeric',
+  });
+
+  const visibleBudgets = compact ? budgets.slice(0, 4) : budgets;
 
   return (
-    <Card className="gradient-card border-border/50 shadow-card">
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-base font-heading text-foreground flex items-center gap-2">
-            <Target className="w-4 h-4 text-primary" />
-            Budget Limits
-          </CardTitle>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setShowForm(!showForm)}
-            className="text-primary hover:bg-primary/10 h-7"
-          >
-            <Plus className="w-3.5 h-3.5" />
-          </Button>
-        </div>
-        <p className="text-[11px] text-muted-foreground">
-          {new Date(year, month - 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' })}
-        </p>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {showForm && (
-          <div className="space-y-2 p-3 rounded-lg bg-secondary/30 border border-border/30">
-            <Select value={selectedCategory} onValueChange={setSelectedCategory}>
-              <SelectTrigger className="bg-secondary/50 border-border/50 text-foreground text-sm">
-                <SelectValue placeholder="Select category" />
-              </SelectTrigger>
-              <SelectContent className="bg-popover border-border">
-                {categoriesWithBudgets.map(cat => (
-                  <SelectItem key={cat.id} value={cat.id}>
-                    {cat.icon} {cat.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Input
-              type="number"
-              placeholder="Budget amount (₹)"
-              value={budgetAmount}
-              onChange={(e) => setBudgetAmount(e.target.value)}
-              className="bg-secondary/50 border-border/50 text-foreground text-sm"
-            />
+    <>
+      <Card className="gradient-card border-border/50 shadow-card">
+        <CardHeader className="pb-3 flex flex-row items-center justify-between gap-2">
+          <div>
+            <CardTitle className="text-base font-semibold font-heading text-foreground flex items-center gap-2">
+              <Target className="w-4 h-4 text-primary" />
+              Monthly Budgets
+            </CardTitle>
+            <CardDescription className="text-xs">{monthLabel}</CardDescription>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {compact && (
+              <Button variant="ghost" size="sm" asChild className="text-xs h-8">
+                <Link to="/budgets">Manage</Link>
+              </Button>
+            )}
             <Button
-              onClick={handleSubmit}
-              disabled={setBudget.isPending}
+              variant="outline"
               size="sm"
-              className="w-full gradient-gold text-primary-foreground text-sm"
+              onClick={openAddDialog}
+              disabled={!editingBudget && availableCategories.length === 0}
+              className="h-8 gap-1"
             >
-              {setBudget.isPending ? 'Saving...' : 'Set Budget'}
+              <Plus className="w-3.5 h-3.5" />
+              {!compact && <span>Set Budget</span>}
             </Button>
           </div>
-        )}
+        </CardHeader>
 
-        {budgets.length === 0 && !showForm && (
-          <p className="text-sm text-muted-foreground text-center py-4">No budgets set. Click + to add one.</p>
-        )}
+        <CardContent className="space-y-4">
+          {visibleBudgets.length === 0 ? (
+            <div className="py-6 text-center space-y-2 border border-dashed border-border rounded-lg">
+              <p className="text-sm text-muted-foreground">No budgets configured for {monthLabel}.</p>
+              <Button size="sm" variant="outline" onClick={openAddDialog}>
+                <Plus className="w-3.5 h-3.5 mr-1.5" />
+                Add Budget Limit
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-3.5">
+              {visibleBudgets.map((budget) => {
+                const cat = categories.find((c) => c.id === budget.category_id);
+                const limit = Number(budget.amount);
+                const spent = spentByCategory.get(budget.category_id) ?? 0;
+                const rawPct = limit > 0 ? (spent / limit) * 100 : 0;
+                const pct = Math.min(rawPct, 100);
+                const isOver = spent > limit;
+                const isWarning = !isOver && rawPct >= 80;
+                const remaining = limit - spent;
 
-        {budgets.map(budget => {
-          const cat = categories.find(c => c.id === budget.category_id);
-          const spent = spentByCategory.get(budget.category_id) ?? 0;
-          const pct = Math.min((spent / Number(budget.amount)) * 100, 100);
-          const isOver = spent > Number(budget.amount);
+                const indicatorClass = isOver
+                  ? 'bg-destructive'
+                  : isWarning
+                  ? 'bg-warning'
+                  : 'bg-success';
 
-          return (
-            <div key={budget.id} className="space-y-1.5 group">
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-foreground/80 flex items-center gap-1.5">
-                  {cat?.icon} {cat?.name ?? 'Unknown'}
-                  {isOver && <AlertTriangle className="w-3 h-3 text-destructive" />}
-                </span>
-                <div className="flex items-center gap-2">
-                  <span className={`text-xs font-medium ${isOver ? 'text-destructive' : 'text-foreground'}`}>
-                    ₹{spent.toLocaleString('en-IN')} / ₹{Number(budget.amount).toLocaleString('en-IN')}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => deleteBudget.mutate(budget.id, {
-                      onSuccess: () => toast.success('Budget removed'),
-                    })}
-                    className="opacity-0 group-hover:opacity-100 h-6 w-6 p-0 text-muted-foreground hover:text-destructive"
+                return (
+                  <div
+                    key={budget.id}
+                    className="p-3 rounded-lg border border-border/30 bg-secondary/20 space-y-2"
                   >
-                    <Trash2 className="w-3 h-3" />
-                  </Button>
-                </div>
-              </div>
-              <Progress
-                value={pct}
-                className="h-1.5"
-                style={{
-                  // @ts-ignore
-                  '--progress-color': isOver ? 'hsl(0, 72%, 51%)' : pct > 80 ? 'hsl(43, 96%, 56%)' : 'hsl(142, 71%, 45%)',
-                }}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-base">{cat?.icon || '📌'}</span>
+                        <span className="text-sm font-medium text-foreground truncate">
+                          {cat?.name ?? 'Category'}
+                        </span>
+                        {isOver && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-destructive bg-destructive/10 px-1.5 py-0.5 rounded">
+                            <AlertTriangle className="w-3 h-3" />
+                            Over
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => openEditDialog(budget)}
+                          aria-label={`Edit ${cat?.name ?? ''} budget`}
+                          className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => setDeletingBudget(budget)}
+                          aria-label={`Delete ${cat?.name ?? ''} budget`}
+                          className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+
+                    <Progress value={pct} className="h-2" indicatorClassName={indicatorClass} />
+
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <span className="font-mono-num">
+                        {formatINR(spent, false)} / {formatINR(limit, false)}
+                      </span>
+                      <span
+                        className={`font-mono-num font-medium ${
+                          isOver ? 'text-destructive' : 'text-foreground'
+                        }`}
+                      >
+                        {isOver
+                          ? `${formatINR(Math.abs(remaining), false)} over`
+                          : `${formatINR(remaining, false)} left (${rawPct.toFixed(0)}%)`}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="font-heading">
+              {editingBudget ? 'Edit Budget Limit' : 'Set Budget Limit'}
+            </DialogTitle>
+            <DialogDescription>
+              Monthly spending limit for {monthLabel}.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSave} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="budget-category">Category</Label>
+              <Select
+                value={selectedCategory}
+                onValueChange={setSelectedCategory}
+                disabled={Boolean(editingBudget)}
+              >
+                <SelectTrigger id="budget-category">
+                  <SelectValue placeholder="Select category" />
+                </SelectTrigger>
+                <SelectContent>
+                  {availableCategories.map((cat) => (
+                    <SelectItem key={cat.id} value={cat.id}>
+                      {cat.icon} {cat.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="budget-amount">Monthly Limit (₹)</Label>
+              <Input
+                id="budget-amount"
+                type="number"
+                step="0.01"
+                min="1"
+                placeholder="e.g., 5000"
+                value={budgetAmount}
+                onChange={(e) => setBudgetAmount(e.target.value)}
+                className="font-mono-num"
+                required
               />
             </div>
-          );
-        })}
-      </CardContent>
-    </Card>
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={setBudget.isPending}>
+                {setBudget.isPending ? 'Saving...' : 'Save Budget'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deletingBudget)}
+        onOpenChange={(open) => {
+          if (!open) setDeletingBudget(null);
+        }}
+        title="Remove budget limit?"
+        description="This will remove the monthly spending limit for this category. Your transactions will not be affected."
+        onConfirm={handleConfirmDelete}
+        isLoading={deleteBudget.isPending}
+      />
+    </>
   );
 };
 

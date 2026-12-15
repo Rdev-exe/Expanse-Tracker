@@ -22,7 +22,7 @@
     --secondary-foreground: 40 15% 80%;
 
     --muted: 220 14% 14%;
-    --muted-foreground: 220 10% 50%;
+    --muted-foreground: 220 10% 55%;
 
     --accent: 43 70% 45%;
     --accent-foreground: 220 20% 7%;
@@ -32,6 +32,9 @@
 
     --success: 142 71% 45%;
     --success-foreground: 0 0% 100%;
+
+    --warning: 38 92% 55%;
+    --warning-foreground: 220 20% 7%;
 
     --border: 220 14% 18%;
     --input: 220 14% 18%;
@@ -72,8 +75,12 @@
     @apply border-border;
   }
 
+  html {
+    scroll-behavior: smooth;
+  }
+
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
     font-family: var(--font-body);
   }
 
@@ -100,5 +107,22 @@
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     background-clip: text;
+  }
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+  .font-mono-num {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
