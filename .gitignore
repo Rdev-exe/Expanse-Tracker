@@ -16,7 +16,6 @@ dist-ssr
 .env
 .env.*
 env
-.gravitas/
 
 # Testing
 playwright-report/
